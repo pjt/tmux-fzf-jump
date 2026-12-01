@@ -98,7 +98,7 @@ All options are set in `~/.tmux.conf`. Quick reference:
 | `@fzf_pane_switch_activity-color` | `249;226;175` | RGB color for the activity indicator `●` |
 | `@fzf_pane_switch_exclude-sessions` | (empty) | Hide sessions whose name matches this glob (e.g. `phone-*`); empty shows all. Useful for grouped/mirror sessions that would otherwise duplicate every window and pane. |
 | `@fzf_pane_switch_recent-seconds` | `600` | tmux 3.8+: how long a successful shell command shows a check on its pane/window row. `0` hides success checks; failures retain their exit status. Needs a shell that emits OSC 133, such as fish 4+. |
-| `@fzf_pane_switch_native-popup` | `off` | Set to `on` to open the picker with `fzf --tmux` instead of tmux's `display-popup` (the default for plain `center,W,H` window positions, which opens ~100 ms faster). Other window positions always use `fzf --tmux`. |
+| `@fzf_pane_switch_native-popup` | `off` | Set to `on` to open the picker with `fzf --tmux` instead of tmux's `display-popup` (the default for plain `center,W,H` window positions, which opens ~100 ms faster). Other window positions always use `fzf --tmux`. Read at plugin load, like the attention icons, `exclude-sessions` and `recent-seconds`: reload the plugin after changing it. |
 
 ### Key binding
 

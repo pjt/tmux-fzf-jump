@@ -56,12 +56,13 @@ function select_pane() {
     list_label=' Tmux '
     [[ "${initial_view}" = 'attention' ]] && list_label=' Attention '
 
-    # One display-message for the client width and the current session/window/pane
-    # (the latter handed to the first _fzj_list call; reloads re-query their own).
+    # Client width and current session/window/pane IDs, space-separated (the IDs
+    # are handed to the first _fzj_list call; reloads re-query their own). The
+    # popup key binding expands these into _FZJ_CUR; otherwise one display-message.
     local cur_fields
-    cur_fields="$(tmux display-message -p $'#{client_width}\t#{session_name}\t#{window_index}\t#{pane_id}')"
+    cur_fields="${_FZJ_CUR:-$(tmux display-message -p '#{client_width} #{session_id} #{window_id} #{pane_id}')}"
     if [[ "${preview_min_width}" =~ ^[0-9]+$ && "${preview_min_width}" -gt 0 ]]; then
-        client_width="${cur_fields%%$'\t'*}"
+        client_width="${cur_fields%% *}"
         if [[ "${client_width}" =~ ^[0-9]+$ && "${client_width}" -lt "${preview_min_width}" ]]; then
             narrow_client=true
             [[ "${preview_pane}" = 'true' ]] && preview_starts_hidden=true
@@ -142,9 +143,9 @@ function select_pane() {
             view="$(<"${_FZJ_VIEW_FILE}")"
         fi
 
-        # Current-target fields: the caller may pass them as ${1} (tab-separated) to
-        # save a tmux round trip; reloads pass nothing and query fresh.
-        IFS=$'\t' read -r cs cw cp <<< "${1:-$(tmux display-message -p $'#{session_name}\t#{window_index}\t#{pane_id}')}"
+        # Current session/window/pane IDs: the caller may pass them as ${1}
+        # (space-separated) to save a tmux round trip; reloads query fresh.
+        read -r cs cw cp <<< "${1:-$(tmux display-message -p '#{session_id} #{window_id} #{pane_id}')}"
         # Optional: hide sessions whose name matches @fzf_pane_switch_exclude-sessions
         # (a glob such as "phone-*"). Empty by default, so nothing is hidden. Lets a
         # caller exclude derived/mirror sessions without this plugin knowing about them.
@@ -157,7 +158,7 @@ function select_pane() {
             # hierarchy and includes marked panes even in single-pane windows.
             # Sort by tmux-attention's priority, then newest marker first.
             tmux list-panes -a "${excl[@]}" -F $'#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_id}\t#{window_name}\t#{pane_current_command}\t#{@agent_pane_attention}\t#{session_id}\t#{@agent_pane_attention_reason}\t#{@pane_name}\t#{@agent_pane_attention_updated_at}\t#{pane_command_running}\t#{pane_command_status}\t#{pane_command_duration}\t#{pane_command_end_time}\t#{@agent_pane_owner}\t#{@agent_pane_summary}' | \
-                awk -F'\t' -v pane_icon="${_FZJ_PI}" -v sep="${_FZJ_SEP}" -v cur="${cp}" -v hc="${_FZJ_HC}" -v ac="${_FZJ_AC}" -v ai="${_FZJ_AI}" -v ab="${_FZJ_AB}" -v ar="${_FZJ_AR}" -v ad="${_FZJ_AD}" -v ec="${_FZJ_EC}" -v recent="${_FZJ_RECENT}" -v now="$(date +%s)" '
+                awk -F'\t' -v pane_icon="${_FZJ_PI}" -v sep="${_FZJ_SEP}" -v cur="${cp}" -v hc="${_FZJ_HC}" -v ac="${_FZJ_AC}" -v ai="${_FZJ_AI}" -v ab="${_FZJ_AB}" -v ar="${_FZJ_AR}" -v ad="${_FZJ_AD}" -v ec="${_FZJ_EC}" -v recent="${_FZJ_RECENT}" -v now="${EPOCHSECONDS:-$(date +%s)}" '
                     function marker_age(updated) {
                         if (updated !~ /^[0-9]+$/ || updated == 0) return ""
                         return fzj_age(now - updated)
@@ -180,56 +181,63 @@ function select_pane() {
             return
         fi
 
-        {
-            # Sessions sorted by most recently attached (newest first via inverted timestamp).
-            # "${excl[@]}" applies the @fzf_pane_switch_exclude-sessions filter when set.
-            tmux list-sessions "${excl[@]}" -F $'#{session_last_attached}\t#{session_name}\t#{session_id}' | \
-                awk -F'\t' -v icon="${_FZJ_SI}" -v cur="${cs}" -v hc="${_FZJ_HC}" '{
-                    ts = 9999999999 - $1
-                    b = ($2==cur) ? "\033[1;38;2;" hc "m" : ""; r = b!="" ? "\033[0m" : ""
-                    printf "1:%010d:%s:00000:00000:0 %s %s%s %s%s\n", ts, $3, $3, b, icon, $2, r
-                }'
-            # Always list every window beneath its session — including the sole
-            # window of a single-window session — so its activity and
-            # tmux-attention marker are never hidden. (Panes below still collapse
-            # when a window has only one.)
-            tmux list-windows -a "${excl[@]}" -F $'#{session_last_attached}\t#{session_name}\t#{window_index}\t#{window_id}\t#{window_name}\t#{window_panes}\t#{session_windows}\t#{window_activity_flag}\t#{@agent_attention}\t#{session_id}\t#{@agent_attention_reason}\t#{@agent_context_active}\t#{pane_command_running}\t#{pane_command_status}\t#{pane_command_duration}\t#{pane_command_end_time}\t#{@agent_pane_owner}\t#{@agent_context_summary}\t#{@agent_context_pr}' | \
-                awk -F'\t' -v indent="${_FZJ_IN}" -v window_icon="${_FZJ_WI}" -v sep="${_FZJ_SEP}" -v cur_s="${cs}" -v cur_w="${cw}" -v hc="${_FZJ_HC}" -v ac="${_FZJ_AC}" -v ai="${_FZJ_AI}" -v ab="${_FZJ_AB}" -v ar="${_FZJ_AR}" -v ad="${_FZJ_AD}" -v aw="${_FZJ_AW}" -v ec="${_FZJ_EC}" -v recent="${_FZJ_RECENT}" -v now="$(date +%s)" '{
-                    ts = 9999999999 - $1
-                    b = ($2==cur_s && $3==cur_w) ? "\033[1;38;2;" hc "m" : ""; r = b!="" ? "\033[0m" : ""
-                    act = ($8=="1") ? " \033[38;2;" ac "m●\033[0m" : ""
-                    known = ($9=="input" || $9=="blocked" || $9=="review" || $9=="done")
-                    state_icon = known ? (($9=="input") ? ai : (($9=="blocked") ? ab : (($9=="review") ? ar : ad))) : (($12=="1") ? aw : "")
-                    row_icon = indent window_icon
-                    if (state_icon != "") row_icon = indent "\033[38;2;" ac "m" state_icon "\033[0m" b
-                    rsn = (known && $11!="") ? " \033[2m(" $11 ")\033[0m" : ""
-                    # Window names are deliberate, stable human labels. Agent context still
-                    # controls the working icon, but it does not replace the chosen name.
-                    wlbl = $5
-                    # A single-pane window has no pane row, so it carries the command
-                    # state of that pane (pane formats resolve to the active pane).
-                    cmd = ($6 == "1") ? cmd_state($13, $14, $15, $16, $12 == "1" || $17 != "") : ""
-                    printf "1:%010d:%s:%05d:00000:1 %s %s%s %s %s %s%s%s%s%s%s\n", ts, $10, $3, $4, b, row_icon, $2, sep, wlbl, r, agent_details($18, $19), act, rsn, cmd
-                }'"${_FZJ_CMD_AWK}"
-            tmux list-panes -a "${excl[@]}" -F $'#{session_last_attached}\t#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_id}\t#{window_name}\t#{window_panes}\t#{pane_current_command}\t#{pane_unseen_changes}\t#{pane_current_path}\t#{@agent_pane_attention}\t#{session_id}\t#{@agent_pane_attention_reason}\t#{@agent_pane_context_active}\t#{@pane_name}\t#{@agent_pane_context_project}\t#{pane_command_running}\t#{pane_command_status}\t#{pane_command_duration}\t#{pane_command_end_time}\t#{@agent_pane_owner}\t#{@agent_pane_summary}' | \
-                awk -F'\t' -v indent="${_FZJ_IN}${_FZJ_IN}" -v pane_icon="${_FZJ_PI}" -v sep="${_FZJ_SEP}" -v cur="${cp}" -v hc="${_FZJ_HC}" -v ac="${_FZJ_AC}" -v ai="${_FZJ_AI}" -v ab="${_FZJ_AB}" -v ar="${_FZJ_AR}" -v ad="${_FZJ_AD}" -v aw="${_FZJ_AW}" -v ec="${_FZJ_EC}" -v recent="${_FZJ_RECENT}" -v now="$(date +%s)" '{
-                    agent = ($14 == "1" || $21 != "")
-                    if ($7 <= 1) next
-                    ts = 9999999999 - $1
-                    b = ($5==cur) ? "\033[1;38;2;" hc "m" : ""; r = b!="" ? "\033[0m" : ""
-                    act = ($9=="1") ? " \033[38;2;" ac "m●\033[0m" : ""
-                    known = ($11=="input" || $11=="blocked" || $11=="review" || $11=="done")
-                    state_icon = known ? (($11=="input") ? ai : (($11=="blocked") ? ab : (($11=="review") ? ar : ad))) : (($14=="1") ? aw : "")
-                    row_icon = indent pane_icon
-                    if (state_icon != "") row_icon = indent "\033[38;2;" ac "m" state_icon "\033[0m" b
-                    rsn = (known && $13!="") ? " \033[2m(" $13 ")\033[0m" : ""
-                    # A pane running an agent is identified by its ticket; otherwise keep the
-                    # existing custom pane name, then the running command.
-                    label = $2 " " sep " " (($14=="1" && $16!="") ? $16 : (($15 != "") ? $15 : $8))
-                    cmd = cmd_state($17, $18, $19, $20, agent)
-                    printf "1:%010d:%s:%05d:%05d:2 %s %s%s %s%s%s%s%s%s\n", ts, $12, $3, $4, $5, b, row_icon, label, r, agent_details($22, ""), act, rsn, cmd
-                }'"${_FZJ_CMD_AWK}"
-        } | sort | cut -d' ' -f2-
+        # One tmux client for all three lists (`\;` chains the commands, output in
+        # order) and one awk, instead of three of each. Each format starts with a
+        # row-type tag; awk strips it and re-splits, so $N below match each format.
+        # Sessions sort by most recently attached (newest first via inverted
+        # timestamp). "${excl[@]}" applies the @fzf_pane_switch_exclude-sessions
+        # filter when set.
+        # Always list every window beneath its session — including the sole
+        # window of a single-window session — so its activity and tmux-attention
+        # marker are never hidden. (Panes still collapse when a window has only one.)
+        tmux list-sessions "${excl[@]}" -F $'S\t#{session_last_attached}\t#{session_name}\t#{session_id}' \; \
+            list-windows -a "${excl[@]}" -F $'W\t#{session_last_attached}\t#{session_name}\t#{window_index}\t#{window_id}\t#{window_name}\t#{window_panes}\t#{session_windows}\t#{window_activity_flag}\t#{@agent_attention}\t#{session_id}\t#{@agent_attention_reason}\t#{@agent_context_active}\t#{pane_command_running}\t#{pane_command_status}\t#{pane_command_duration}\t#{pane_command_end_time}\t#{@agent_pane_owner}\t#{@agent_context_summary}\t#{@agent_context_pr}' \; \
+            list-panes -a "${excl[@]}" -F $'P\t#{session_last_attached}\t#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_id}\t#{window_name}\t#{window_panes}\t#{pane_current_command}\t#{pane_unseen_changes}\t#{pane_current_path}\t#{@agent_pane_attention}\t#{session_id}\t#{@agent_pane_attention_reason}\t#{@agent_pane_context_active}\t#{@pane_name}\t#{@agent_pane_context_project}\t#{pane_command_running}\t#{pane_command_status}\t#{pane_command_duration}\t#{pane_command_end_time}\t#{@agent_pane_owner}\t#{@agent_pane_summary}' | \
+            awk -F'\t' -v ind="${_FZJ_IN}" -v si="${_FZJ_SI}" -v wi="${_FZJ_WI}" -v pi="${_FZJ_PI}" -v sep="${_FZJ_SEP}" -v cs="${cs}" -v cw="${cw}" -v cp="${cp}" -v hc="${_FZJ_HC}" -v ac="${_FZJ_AC}" -v ai="${_FZJ_AI}" -v ab="${_FZJ_AB}" -v ar="${_FZJ_AR}" -v ad="${_FZJ_AD}" -v aw="${_FZJ_AW}" -v ec="${_FZJ_EC}" -v recent="${_FZJ_RECENT}" -v now="${EPOCHSECONDS:-$(date +%s)}" '
+            function state_icon_for(st, working) {
+                if (st=="input") return ai
+                if (st=="blocked") return ab
+                if (st=="review") return ar
+                if (st=="done") return ad
+                return (working=="1") ? aw : ""
+            }
+            { t = substr($0, 1, 1); $0 = substr($0, 3) }
+            t=="S" {
+                ts = 9999999999 - $1
+                b = ($3==cs) ? "\033[1;38;2;" hc "m" : ""; r = b!="" ? "\033[0m" : ""
+                printf "1:%010d:%s:00000:00000:0 %s %s%s %s%s\n", ts, $3, $3, b, si, $2, r
+            }
+            t=="W" {
+                ts = 9999999999 - $1
+                b = ($4==cw) ? "\033[1;38;2;" hc "m" : ""; r = b!="" ? "\033[0m" : ""
+                act = ($8=="1") ? " \033[38;2;" ac "m●\033[0m" : ""
+                known = ($9=="input" || $9=="blocked" || $9=="review" || $9=="done")
+                state_icon = state_icon_for($9, $12)
+                row_icon = ind wi
+                if (state_icon != "") row_icon = ind "\033[38;2;" ac "m" state_icon "\033[0m" b
+                rsn = (known && $11!="") ? " \033[2m(" $11 ")\033[0m" : ""
+                # A single-pane window has no pane row, so it carries the command
+                # state of that pane (pane formats resolve to the active pane).
+                cmd = ($6 == "1") ? cmd_state($13, $14, $15, $16, $12 == "1" || $17 != "") : ""
+                # Window names are deliberate, stable human labels. Agent context still
+                # controls the working icon, but it does not replace the chosen name.
+                printf "1:%010d:%s:%05d:00000:1 %s %s%s %s %s %s%s%s%s%s%s\n", ts, $10, $3, $4, b, row_icon, $2, sep, $5, r, agent_details($18, $19), act, rsn, cmd
+            }
+            t=="P" && $7 > 1 {
+                ts = 9999999999 - $1
+                b = ($5==cp) ? "\033[1;38;2;" hc "m" : ""; r = b!="" ? "\033[0m" : ""
+                act = ($9=="1") ? " \033[38;2;" ac "m●\033[0m" : ""
+                known = ($11=="input" || $11=="blocked" || $11=="review" || $11=="done")
+                state_icon = state_icon_for($11, $14)
+                row_icon = ind ind pi
+                if (state_icon != "") row_icon = ind ind "\033[38;2;" ac "m" state_icon "\033[0m" b
+                rsn = (known && $13!="") ? " \033[2m(" $13 ")\033[0m" : ""
+                # A pane running an agent is identified by its ticket; otherwise keep the
+                # existing custom pane name, then the running command.
+                label = $2 " " sep " " (($14=="1" && $16!="") ? $16 : (($15 != "") ? $15 : $8))
+                cmd = cmd_state($17, $18, $19, $20, $14 == "1" || $21 != "")
+                printf "1:%010d:%s:%05d:%05d:2 %s %s%s %s%s%s%s%s%s\n", ts, $12, $3, $4, $5, b, row_icon, label, r, agent_details($22, ""), act, rsn, cmd
+            }'"${_FZJ_CMD_AWK}" | sort | cut -d' ' -f2-
     }
     # Export get_tmux_option too: the reload() bindings run _fzj_list in a fresh
     # bash, which otherwise lacks it and silently drops the session-exclusion
@@ -264,8 +272,19 @@ function select_pane() {
         --bind 'ctrl-p:toggle-preview'
     )
 
+    local -a switch_client=()
+    if [[ -n "${_FZJ_POPUP_CLIENT:-}" ]]; then
+        # Already inside the popup the key binding opened, so fzf runs here and the
+        # list streams straight into it: fzf draws while tmux is still listing.
+        # Switch the client that pressed the key, not tmux's best guess.
+        switch_client=(-c "${_FZJ_POPUP_CLIENT}")
+        pane=$(_fzj_list "${cur_fields#* }" | SHELL=/bin/sh fzf --border "${fzf_args[@]}")
+        fzj_switch_to "${pane%% *}"
+        return 0
+    fi
+
     local initial_list
-    initial_list="$(_fzj_list "${cur_fields#*$'\t'}")"
+    initial_list="$(_fzj_list "${cur_fields#* }")"
     if [[ "${initial_view}" = 'attention' && -z "${initial_list}" ]]; then
         tmux display-message 'No agents need attention'
         return 0
@@ -273,14 +292,14 @@ function select_pane() {
 
     local popup_w popup_h
     local used_popup=false
-    if [[ "$(get_tmux_option '@fzf_pane_switch_native-popup' 'off')" != 'on' ]] &&
+    if [[ "${_FZJ_NATIVE_POPUP-$(get_tmux_option '@fzf_pane_switch_native-popup' 'off')}" != 'on' ]] &&
         parse_popup_spec "${3}"; then
         # Drive the popup ourselves. `fzf --tmux` costs ~100ms more: an outer fzf
         # plus a wrapper script before the inner fzf even starts.
         popup_w="${_fzj_popup_w}" popup_h="${_fzj_popup_h}"
         printf '%s\n' "${initial_list}" > "${_state_dir}/in"
         write_popup_launcher "${_state_dir}" "${fzf_args[@]}"
-        tmux display-popup -B -E -x C -y C -w "${popup_w}" -h "${popup_h}" "bash '${_state_dir}/run.sh'" 2>/dev/null || true
+        tmux display-popup -B -E -x C -y C -w "${popup_w}" -h "${popup_h}" bash "${_state_dir}/run.sh" 2>/dev/null || true
         # The launcher drops a marker when it starts. No marker means the popup
         # never opened (e.g. no attached client), so use `fzf --tmux` below.
         if [[ -e "${_state_dir}/ran" ]]; then
@@ -295,18 +314,23 @@ function select_pane() {
         )
     fi
 
-    target="${pane%% *}"
+    fzj_switch_to "${pane%% *}"
+}
 
+# Switch to the picked target. ${switch_client[@]} (a local of select_pane,
+# visible via dynamic scoping) optionally names the client to switch.
+function fzj_switch_to() {
+    local target="${1}"
     case "${target}" in
         \$*|@*)
-            tmux switch-client -t "${target}"
+            tmux switch-client "${switch_client[@]}" -t "${target}"
             ;;
         %*)
             # switch-client moves to the pane's session; select-window and
-            # select-pane ensure focus lands on that exact pane.
-            tmux switch-client -t "${target}"
-            tmux select-window -t "${target}"
-            tmux select-pane -t "${target}"
+            # select-pane ensure focus lands on that exact pane. One tmux client
+            # for all three.
+            tmux switch-client "${switch_client[@]}" -t "${target}" \; \
+                select-window -t "${target}" \; select-pane -t "${target}"
             ;;
         *)
             # Empty or unrecognized target (e.g. fzf was cancelled with Esc):
@@ -314,21 +338,6 @@ function select_pane() {
             # left the current pane and there's nothing to switch back to.
             ;;
     esac
-}
-
-# Parse an fzf --tmux style position spec. Only the plain centered form
-# (`center[,WIDTH[,HEIGHT]]`, sizes as N or N%) is handled here; anything else
-# (other positions, border-native, ...) returns 1 so the caller falls back to
-# `fzf --tmux`. Sets _fzj_popup_w and _fzj_popup_h.
-function parse_popup_spec() {
-    local pos w h extra
-    IFS=',' read -r pos w h extra <<< "${1}"
-    [[ -z "${extra}" && ( -z "${pos}" || "${pos}" = 'center' ) ]] || return 1
-    w="${w:-50%}"
-    h="${h:-50%}"
-    [[ "${w}" =~ ^[0-9]+%?$ && "${h}" =~ ^[0-9]+%?$ ]] || return 1
-    _fzj_popup_w="${w}"
-    _fzj_popup_h="${h}"
 }
 
 # Write ${1}/run.sh, which the popup executes: it restores the environment and
@@ -347,7 +356,7 @@ function write_popup_launcher() {
         done
         declare -f _fzj_list get_tmux_option
         printf 'export -f _fzj_list get_tmux_option\n'
-        printf 'SHELL=/bin/sh fzf --border'
+        printf 'SHELL=/bin/sh exec fzf --border'
         printf ' %q' "$@"
         printf ' < %q > %q\n' "${dir}/in" "${dir}/out"
     } > "${dir}/run.sh"

@@ -279,18 +279,19 @@ window_awk="$(mktemp "${TMPDIR:-/tmp}/fzj-window-awk.XXXXXX")"
 python3 - "${ROOT_DIR}/select_pane.sh" >"${window_awk}" <<'PYEOF'
 import pathlib, re, sys
 src = pathlib.Path(sys.argv[1]).read_text()
-m = re.search(r"tmux list-windows -a .*?awk -F'\\t'.*?'\{(.*?)\}'", src, re.S)
+# The session/window/pane rows share one awk program; rows below carry its W tag.
+m = re.search(r"list-sessions .*?awk -F'\\t' .*?-v now=.*? '(.*?)'\"\$\{_FZJ_CMD_AWK\}\" \| sort", src, re.S)
 if not m:
     sys.exit("window awk block not found in select_pane.sh")
 helpers = re.search(r"^_FZJ_CMD_AWK_SRC='(.*?)'$", src, re.S | re.M)
 if not helpers:
     sys.exit("_FZJ_CMD_AWK_SRC not found in select_pane.sh")
-print("{" + m.group(1) + "}" + helpers.group(1))
+print(m.group(1) + helpers.group(1))
 PYEOF
 
 _fzj_window_row() {
-    printf '%s\n' "$1" |
-        awk -F'\t' -v indent="" -v window_icon="W" -v sep=">" -v cur_s="" -v cur_w="" \
+    printf 'W\t%s\n' "$1" |
+        awk -F'\t' -v ind="" -v wi="W" -v sep=">" -v cs="" -v cw="" \
             -v hc="1;1;1" -v ac="2;2;2" -v ai="I" -v ab="B" -v ar="R" -v ad="D" -v aw="A" \
             -v ec="3;3;3" -v recent=600 -v now=1000 \
             -f "${window_awk}" |

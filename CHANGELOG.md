@@ -10,7 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Faster launch (~2x). The key binding resolves the attention icons, the session-exclude glob and the fzf version once at plugin load and passes them in the environment (`_FZJ_*`), and `select_pane.sh` merges its `display-message` calls, uses one `mktemp -d`, and avoids `dirname`/`awk` subshells.
-- A plain `center,W,H` window position now opens through `tmux display-popup` directly instead of `fzf --tmux`, saving ~100 ms. Falls back to `fzf --tmux` for other positions or when no client is attached; `@fzf_pane_switch_native-popup on` forces `fzf --tmux`.
+- A plain `center,W,H` window position now opens through `tmux display-popup` instead of `fzf --tmux`, saving ~100 ms. The key binding opens the popup itself (`run-shell -C "display-popup ..."`) and runs the picker inside it, passing the client and current target through tmux formats, so nothing runs before the popup appears and the list streams into fzf. Other positions keep `fzf --tmux`; `@fzf_pane_switch_native-popup on` forces it.
+- The session, window and pane lists come from one `tmux` call and one `awk` instead of three of each, and the current item is matched by tmux ID rather than name.
+- The attention icons, `@fzf_pane_switch_exclude-sessions`, `@fzf_pane_switch_recent-seconds` and `@fzf_pane_switch_native-popup` are read when the plugin loads; changing them at runtime takes effect after reloading the plugin (`tmux source-file ~/.tmux.conf`).
 
 ## [2.11.1] - 2026-11-03
 

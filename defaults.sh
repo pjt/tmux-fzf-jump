@@ -92,10 +92,26 @@ fzj_option_args() {
         "${fzj_opt_activity_color}"
 }
 
+# Parse an fzf --tmux style position spec. Only the plain centered form
+# (`center[,WIDTH[,HEIGHT]]`, sizes as N or N%) is handled here; anything else
+# (other positions, border-native, ...) returns 1 so the caller falls back to
+# `fzf --tmux`. Sets _fzj_popup_w and _fzj_popup_h.
+parse_popup_spec() {
+    local pos w h extra
+    IFS=',' read -r pos w h extra <<< "${1}"
+    [[ -z "${extra}" && ( -z "${pos}" || "${pos}" = 'center' ) ]] || return 1
+    w="${w:-50%}"
+    h="${h:-50%}"
+    [[ "${w}" =~ ^[0-9]+%?$ && "${h}" =~ ^[0-9]+%?$ ]] || return 1
+    _fzj_popup_w="${w}"
+    _fzj_popup_h="${h}"
+}
+
 # Options select_pane.sh reads on every launch that rarely change: the five
-# attention icons, the session-exclude glob and recent-seconds. Emits NAME='value' lines for the
-# key binding to prefix to its command via env(1), so they are resolved once at
-# plugin load instead of ~a dozen tmux round trips each time the picker opens.
+# attention icons, the session-exclude glob, recent-seconds and the
+# native-popup switch. Emits NAME='value' lines that the key binding passes
+# into select_pane.sh's environment, so they are resolved once at plugin load
+# instead of ~a dozen tmux round trips each time the picker opens.
 # select_pane.sh falls back to a live lookup when these are unset.
 fzj_runtime_env_args() {
     local entry name option default_value
@@ -106,7 +122,8 @@ fzj_runtime_env_args() {
         "_FZJ_AD|@tmux_attention_icon_done|${default_attention_icon_done}" \
         "_FZJ_AW|@tmux_attention_icon_working|${default_attention_icon_working}" \
         "_FZJ_EXCL|@fzf_pane_switch_exclude-sessions|" \
-        "_FZJ_RECENT|@fzf_pane_switch_recent-seconds|${default_recent_seconds}"; do
+        "_FZJ_RECENT|@fzf_pane_switch_recent-seconds|${default_recent_seconds}" \
+        "_FZJ_NATIVE_POPUP|@fzf_pane_switch_native-popup|off"; do
         IFS='|' read -r name option default_value <<< "${entry}"
         printf '%s=%s\n' "${name}" "$(shell_quote "$(get_tmux_option "${option}" "${default_value}")")"
     done
