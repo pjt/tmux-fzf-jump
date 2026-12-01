@@ -265,12 +265,31 @@ function select_pane() {
     fzf_args+=(
         --bind "?:transform(if [ \"\$(cat '${_help_state}')\" = 1 ]; then echo 0 > '${_help_state}'; echo 'change-header(${short_hdr})'; else echo 1 > '${_help_state}'; echo 'change-header(${full_hdr})'; fi)"
         --bind "ctrl-a:transform(${toggle_cmd})"
-        --bind "ctrl-x:execute(${action_cmd} kill {1})+reload(bash -c _fzj_list)"
-        --bind "ctrl-r:execute(${action_cmd} rename {1})+reload(bash -c _fzj_list)"
-        --bind "ctrl-n:execute(${action_cmd} new {1})+reload(bash -c _fzj_list)"
         --bind "ctrl-d:execute-silent(${action_cmd} detach {1})+reload(bash -c _fzj_list)"
         --bind 'ctrl-p:toggle-preview'
     )
+    if [[ "${has_border_styling}" = true ]]; then
+        # Kill/rename/new ask for input in the search box itself (see
+        # print_prompt_action): the list stays visible and reloads on submit.
+        local prompt_cmd has_ghost=false
+        fzf_at_least '0.61.0' && has_ghost=true
+        : > "${_state_dir}/prompt"
+        prompt_cmd="$(shell_quote "${BASH_SOURCE[0]}") --prompt $(shell_quote "${_state_dir}/prompt") ${input_hidden} ${has_ghost}"
+        fzf_args+=(
+            --bind "ctrl-x:transform(${prompt_cmd} begin kill {1})"
+            --bind "ctrl-r:transform(${prompt_cmd} begin rename {1})"
+            --bind "ctrl-n:transform(${prompt_cmd} begin new {1})"
+            --bind "enter:transform(${prompt_cmd} submit {q})"
+            --bind "esc:transform(${prompt_cmd} cancel)"
+        )
+    else
+        # Older fzf can't relabel the input, so prompt on the bare terminal.
+        fzf_args+=(
+            --bind "ctrl-x:execute(${action_cmd} kill {1})+reload(bash -c _fzj_list)"
+            --bind "ctrl-r:execute(${action_cmd} rename {1})+reload(bash -c _fzj_list)"
+            --bind "ctrl-n:execute(${action_cmd} new {1})+reload(bash -c _fzj_list)"
+        )
+    fi
 
     local -a switch_client=()
     if [[ -n "${_FZJ_POPUP_CLIENT:-}" ]]; then
@@ -383,9 +402,11 @@ function action_kill() {
         *) return 1 ;;
     esac
 
-    printf "Kill %s %s? [y/N]: " "${type}" "${target}"
-    local confirm
-    read -r confirm
+    local confirm="${2-}"
+    if [[ $# -lt 2 ]]; then
+        printf "Kill %s %s? [y/N]: " "${type}" "${target}"
+        read -r confirm
+    fi
     case "${confirm}" in
         y|Y|yes|YES) ;;
         *) return 0 ;;
@@ -398,21 +419,22 @@ function action_kill() {
     esac
 }
 
+# The optional second argument supplies the name instead of reading it from
+# the terminal (the in-picker prompt passes it).
 function action_rename() {
     local target="${1}"
-    local current_name new_name
+    local current_name new_name="${2-}" ask=true
+    [[ $# -ge 2 ]] && ask=false
 
     case "$(target_type "${target}")" in
         session)
             current_name=$(tmux display-message -p -t "${target}" '#{session_name}')
-            printf "Rename session [%s]: " "${current_name}"
-            read -r new_name
+            "${ask}" && { printf "Rename session [%s]: " "${current_name}"; read -r new_name; }
             [[ -n "${new_name}" ]] && tmux rename-session -t "${target}" "${new_name}"
             ;;
         pane)
             current_name=$(tmux display-message -p -t "${target}" '#{@pane_name}')
-            printf "Rename pane [%s]: " "${current_name}"
-            read -r new_name
+            "${ask}" && { printf "Rename pane [%s]: " "${current_name}"; read -r new_name; }
             if [[ -n "${new_name}" ]]; then
                 tmux set-option -p -t "${target}" @pane_name "${new_name}"
                 tmux select-pane -t "${target}" -T "${new_name}"
@@ -420,8 +442,7 @@ function action_rename() {
             ;;
         window)
             current_name=$(tmux display-message -p -t "${target}" '#{window_name}')
-            printf "Rename window [%s]: " "${current_name}"
-            read -r new_name
+            "${ask}" && { printf "Rename window [%s]: " "${current_name}"; read -r new_name; }
             [[ -n "${new_name}" ]] && tmux rename-window -t "${target}" "${new_name}"
             ;;
     esac
@@ -429,12 +450,12 @@ function action_rename() {
 
 function action_new() {
     local target="${1}"
-    local session_name window_target new_name
+    local session_name window_target new_name="${2-}" ask=true
+    [[ $# -ge 2 ]] && ask=false
 
     case "$(target_type "${target}")" in
         session)
-            printf "New session name: "
-            read -r new_name
+            "${ask}" && { printf "New session name: "; read -r new_name; }
             [[ -n "${new_name}" ]] && tmux new-session -d -s "${new_name}"
             ;;
         pane)
@@ -443,8 +464,7 @@ function action_new() {
             ;;
         window)
             session_name=$(tmux display-message -p -t "${target}" '#{session_name}')
-            printf "New window name: "
-            read -r new_name
+            "${ask}" && { printf "New window name: "; read -r new_name; }
             if [[ -n "${new_name}" ]]; then
                 tmux new-window -t "${session_name}:" -n "${new_name}" -d
             else
@@ -510,6 +530,134 @@ function print_toggle_view_action() {
         printf '+change-list-label(%s)' "${next_label}"
     fi
     printf '\n'
+}
+
+# Print fzf action ${1} with argument ${2}, wrapped in a delimiter pair the
+# argument doesn't contain (names may hold parentheses). Prints nothing if
+# every pair collides.
+function fzf_action() {
+    local name="${1}" value="${2}" pair
+    for pair in '()' '[]' '{}' '<>' '~~' '!!' '@@' '##' '%%' '^^' '**' '||'; do
+        if [[ "${value}" != *"${pair:0:1}"* && "${value}" != *"${pair:1:1}"* ]]; then
+            printf '%s%s%s%s' "${name}" "${pair:0:1}" "${value}" "${pair:1:1}"
+            return
+        fi
+    done
+}
+
+# Join fzf actions (skipping empty ones) with '+' and print them.
+function print_actions() {
+    local out='' a
+    for a in "$@"; do
+        [[ -n "${a}" ]] && out+="${out:++}${a}"
+    done
+    printf '%s\n' "${out}"
+}
+
+# The in-picker prompt for kill/rename/new, driven by fzf transform() bindings.
+# `begin <verb> <target>` turns the search box into a labelled input (search
+# off, optionally pre-filled) and records the pending action in ${state_file};
+# `submit <query>` applies it, then restores the search box and reloads the
+# list; `cancel` just restores. With no pending action, submit and cancel
+# behave like plain enter/esc (accept/abort).
+function print_prompt_action() {
+    local state_file="${1}" input_hidden="${2}" has_ghost="${3}" step="${4}"
+    shift 4
+    [[ -f "${state_file}" && ! -L "${state_file}" ]] || return 1
+
+    local -a restore=(
+        "$(fzf_action change-input-label ' Search (? for help) ')"
+        enable-search clear-query
+    )
+    [[ "${has_ghost}" = true ]] && restore+=("$(fzf_action change-ghost 'type to search...')")
+    [[ "${input_hidden}" = true ]] && restore+=(hide-input)
+
+    local verb target type label ghost='' query=''
+    case "${step}" in
+        begin)
+            verb="${1}" target="${2}"
+            type="$(target_type "${target}")"
+            [[ "${type}" = unknown ]] && return 0
+            case "${verb}" in
+                kill)
+                    label=" Kill ${type} $(target_display_name "${target}")? "
+                    ghost='type y and press enter to confirm'
+                    ;;
+                rename)
+                    label=" Rename ${type} (enter: save, esc: cancel) "
+                    ghost="new ${type} name"
+                    case "${type}" in
+                        session) query="$(tmux display-message -p -t "${target}" '#{session_name}')" ;;
+                        window) query="$(tmux display-message -p -t "${target}" '#{window_name}')" ;;
+                        pane) query="$(tmux display-message -p -t "${target}" '#{@pane_name}')" ;;
+                    esac
+                    ;;
+                new)
+                    if [[ "${type}" = pane ]]; then
+                        # Splitting needs no name: do it now.
+                        action_new "${target}" >/dev/null 2>&1
+                        print_actions 'reload(bash -c _fzj_list)'
+                        return 0
+                    fi
+                    label=" New ${type} (enter: create, esc: cancel) "
+                    ghost="${type} name"
+                    ;;
+                *) return 1 ;;
+            esac
+            printf '%s %s\n' "${verb}" "${target}" > "${state_file}"
+            local -a begin=()
+            [[ "${input_hidden}" = true ]] && begin+=(show-input)
+            begin+=(disable-search "$(fzf_action change-input-label "${label}")")
+            [[ "${has_ghost}" = true ]] && begin+=("$(fzf_action change-ghost "${ghost}")")
+            begin+=("$(fzf_action change-query "${query}")")
+            print_actions "${begin[@]}"
+            ;;
+        submit)
+            local pending err
+            pending="$(<"${state_file}")"
+            if [[ -z "${pending}" ]]; then
+                print_actions accept
+                return 0
+            fi
+            verb="${pending%% *}" target="${pending#* }" query="${1-}"
+            case "${verb}" in
+                kill) err="$(action_kill "${target}" "${query}" 2>&1)" ;;
+                rename) [[ -z "${query}" ]] || err="$(action_rename "${target}" "${query}" 2>&1)" ;;
+                new)
+                    # An empty name means "never mind" for a session; a window
+                    # just gets tmux's automatic name, as before.
+                    if [[ -n "${query}" || "$(target_type "${target}")" = window ]]; then
+                        err="$(action_new "${target}" "${query}" 2>&1)"
+                    fi
+                    ;;
+            esac
+            if [[ -n "${err}" ]]; then
+                # e.g. "duplicate session": keep the prompt open, show why.
+                print_actions "$(fzf_action change-input-label " ${err%%$'\n'*} ")"
+                return 0
+            fi
+            : > "${state_file}"
+            print_actions "${restore[@]}" 'reload(bash -c _fzj_list)'
+            ;;
+        cancel)
+            if [[ -z "$(<"${state_file}")" ]]; then
+                print_actions abort
+                return 0
+            fi
+            : > "${state_file}"
+            print_actions "${restore[@]}"
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+# A short human name for a target, for prompt labels.
+function target_display_name() {
+    case "$(target_type "${1}")" in
+        session) tmux display-message -p -t "${1}" '#{session_name}' ;;
+        window) tmux display-message -p -t "${1}" '#{session_name} / #{window_name}' ;;
+        pane) tmux display-message -p -t "${1}" '#{session_name} / #{?#{@pane_name},#{@pane_name},#{pane_current_command}}' ;;
+    esac
 }
 
 function vercomp() {
@@ -591,6 +739,16 @@ if [[ "${1:-}" == '--toggle-view' ]]; then
 fi
 
 command -v tmux >/dev/null 2>&1 || { echo "tmux not found"; exit 1; }
+
+if [[ "${1:-}" == '--prompt' ]]; then
+    if [[ $# -lt 5 ]]; then
+        usage >&2
+        exit 2
+    fi
+    shift
+    print_prompt_action "$@"
+    exit
+fi
 
 if [[ "${1:-}" == '--action' ]]; then
     if [[ $# -ne 3 ]]; then

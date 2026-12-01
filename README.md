@@ -67,6 +67,8 @@ Press `<prefix> + j` (the default key binding) to open the switcher. Type to fuz
 | `ctrl-p` | Toggle preview pane |
 | `?` | Toggle key binding help |
 
+New, rename and kill ask in the search box: its label names the action, rename pre-fills the current name, enter applies (kill needs `y`), esc cancels, and the list refreshes. Requires fzf ≥ 0.58; older versions prompt on the plain terminal.
+
 Renaming a pane sets its tmux pane title (visible in pane borders when enabled); pane titles are not shown in the picker list itself.
 
 The attention view is a flat queue of pane-local `input`, `blocked`, `review`, and `done` markers. It includes marked panes from single-pane windows, sorts them by state priority and marker recency, and shows the session, window, pane label, reason, and marker age. Opening directly in this view displays `No agents need attention` instead of opening an empty popup when the queue is clear. Toggling with `ctrl-a` preserves the current search query.
