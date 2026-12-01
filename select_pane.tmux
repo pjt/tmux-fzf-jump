@@ -18,7 +18,11 @@ set_switch_pane_bindings() {
 
     resolve_fzj_options
 
-    command="$(shell_quote "${CURRENT_DIR}/select_pane.sh")"
+    command="env"
+    while IFS= read -r arg; do
+        command+=" ${arg}"
+    done < <(fzj_runtime_env_args)
+    command+=" $(shell_quote "${CURRENT_DIR}/select_pane.sh")"
     while IFS= read -r arg; do
         command+=" $(shell_quote "${arg}")"
     done < <(fzj_option_args)

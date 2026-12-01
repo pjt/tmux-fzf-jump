@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 
-_FZJ_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_FZJ_DIR="${BASH_SOURCE[0]%/*}"
+[[ "${_FZJ_DIR}" = "${BASH_SOURCE[0]}" ]] && _FZJ_DIR=.
+_FZJ_DIR="$(cd "${_FZJ_DIR}" && pwd)"
 
 # Default values and shared helpers (shell_quote, get_tmux_option),
 # shared with select_pane.tmux.
@@ -54,8 +56,12 @@ function select_pane() {
     list_label=' Tmux '
     [[ "${initial_view}" = 'attention' ]] && list_label=' Attention '
 
+    # One display-message for the client width and the current session/window/pane
+    # (the latter handed to the first _fzj_list call; reloads re-query their own).
+    local cur_fields
+    cur_fields="$(tmux display-message -p $'#{client_width}\t#{session_name}\t#{window_index}\t#{pane_id}')"
     if [[ "${preview_min_width}" =~ ^[0-9]+$ && "${preview_min_width}" -gt 0 ]]; then
-        client_width="$(tmux display-message -p '#{client_width}')"
+        client_width="${cur_fields%%$'\t'*}"
         if [[ "${client_width}" =~ ^[0-9]+$ && "${client_width}" -lt "${preview_min_width}" ]]; then
             narrow_client=true
             [[ "${preview_pane}" = 'true' ]] && preview_starts_hidden=true
@@ -63,9 +69,15 @@ function select_pane() {
     fi
 
     local -a fzf_args
-    fzf_args=(--exit-0 --reverse --ansi --tmux "${3}" --with-nth=2..)
+    fzf_args=(--exit-0 --reverse --ansi --with-nth=2..)
 
-    fzf_version=$(fzf --version | awk '{print $1}')
+    # The key binding passes the version it saw at load time (_FZJ_FZF_VERSION);
+    # otherwise ask fzf, which costs a process spawn.
+    fzf_version="${_FZJ_FZF_VERSION:-}"
+    if [[ -z "${fzf_version}" ]]; then
+        fzf_version="$(fzf --version)"
+        fzf_version="${fzf_version%% *}"
+    fi
 
     if ! fzf_at_least '0.53.0'; then
         echo "tmux-fzf-jump requires fzf >= 0.53.0 (found ${fzf_version})" >&2
@@ -103,12 +115,16 @@ function select_pane() {
 
     local session_icon="${5}" window_icon="${6}" pane_icon="${7}" indent="${8}" separator="${9}"
     local highlight_color="${10}" activity_color="${11}"
+    # The key binding pre-resolves these (and _FZJ_EXCL) at load time and passes
+    # them in the environment, saving ~a dozen `tmux show-option` round trips per
+    # launch. ${VAR-...} only runs the lookup when the variable is unset, so a
+    # direct invocation still reads the live tmux options.
     local attention_icon_input attention_icon_blocked attention_icon_review attention_icon_done attention_icon_working
-    attention_icon_input="$(get_tmux_option '@tmux_attention_icon_input' "${default_attention_icon_input}")"
-    attention_icon_blocked="$(get_tmux_option '@tmux_attention_icon_blocked' "${default_attention_icon_blocked}")"
-    attention_icon_review="$(get_tmux_option '@tmux_attention_icon_review' "${default_attention_icon_review}")"
-    attention_icon_done="$(get_tmux_option '@tmux_attention_icon_done' "${default_attention_icon_done}")"
-    attention_icon_working="$(get_tmux_option '@tmux_attention_icon_working' "${default_attention_icon_working}")"
+    attention_icon_input="${_FZJ_AI-$(get_tmux_option '@tmux_attention_icon_input' "${default_attention_icon_input}")}"
+    attention_icon_blocked="${_FZJ_AB-$(get_tmux_option '@tmux_attention_icon_blocked' "${default_attention_icon_blocked}")}"
+    attention_icon_review="${_FZJ_AR-$(get_tmux_option '@tmux_attention_icon_review' "${default_attention_icon_review}")}"
+    attention_icon_done="${_FZJ_AD-$(get_tmux_option '@tmux_attention_icon_done' "${default_attention_icon_done}")}"
+    attention_icon_working="${_FZJ_AW-$(get_tmux_option '@tmux_attention_icon_working' "${default_attention_icon_working}")}"
 
     export _FZJ_SI="${session_icon}" _FZJ_WI="${window_icon}" _FZJ_PI="${pane_icon}"
     export _FZJ_IN="${indent}" _FZJ_SEP="${separator}"
@@ -116,7 +132,7 @@ function select_pane() {
     export _FZJ_AI="${attention_icon_input}" _FZJ_AB="${attention_icon_blocked}"
     export _FZJ_AR="${attention_icon_review}" _FZJ_AD="${attention_icon_done}"
     export _FZJ_AW="${attention_icon_working}"
-    _FZJ_RECENT="$(get_tmux_option '@fzf_pane_switch_recent-seconds' "${default_recent_seconds}")"
+    _FZJ_RECENT="${_FZJ_RECENT-$(get_tmux_option '@fzf_pane_switch_recent-seconds' "${default_recent_seconds}")}"
     [[ "${_FZJ_RECENT}" =~ ^[0-9]+$ ]] || _FZJ_RECENT="${default_recent_seconds}"
     export _FZJ_RECENT _FZJ_EC="${default_error_color}" _FZJ_CMD_AWK="${_FZJ_CMD_AWK_SRC}"
 
@@ -126,12 +142,13 @@ function select_pane() {
             view="$(<"${_FZJ_VIEW_FILE}")"
         fi
 
-        # One display-message for all three current-target fields rather than three.
-        IFS=$'\t' read -r cs cw cp <<< "$(tmux display-message -p $'#{session_name}\t#{window_index}\t#{pane_id}')"
+        # Current-target fields: the caller may pass them as ${1} (tab-separated) to
+        # save a tmux round trip; reloads pass nothing and query fresh.
+        IFS=$'\t' read -r cs cw cp <<< "${1:-$(tmux display-message -p $'#{session_name}\t#{window_index}\t#{pane_id}')}"
         # Optional: hide sessions whose name matches @fzf_pane_switch_exclude-sessions
         # (a glob such as "phone-*"). Empty by default, so nothing is hidden. Lets a
         # caller exclude derived/mirror sessions without this plugin knowing about them.
-        local excl_pat; excl_pat="$(get_tmux_option '@fzf_pane_switch_exclude-sessions' '')"
+        local excl_pat; excl_pat="${_FZJ_EXCL-$(get_tmux_option '@fzf_pane_switch_exclude-sessions' '')}"
         local -a excl=()
         [ -n "${excl_pat}" ] && excl=(-f "#{?#{m:${excl_pat},#{session_name}},0,1}")
 
@@ -223,12 +240,15 @@ function select_pane() {
     local short_hdr=''
     [[ "${has_border_styling}" = false ]] && short_hdr='  ctrl-a: view  ctrl-p: preview  ?: help'
     local _help_state _view_state
-    _help_state=$(mktemp)
-    _view_state=$(mktemp)
+    local _state_dir
+    _state_dir=$(mktemp -d)
+    _help_state="${_state_dir}/help"
+    _view_state="${_state_dir}/view"
+    : > "${_help_state}"; : > "${_view_state}"
     printf '%s\n' "${initial_view}" > "${_view_state}"
     export _FZJ_VIEW_FILE="${_view_state}"
     # shellcheck disable=SC2064  # bake the path in now; the var is local
-    trap "rm -f '${_help_state}' '${_view_state}'" EXIT INT TERM
+    trap "rm -rf '${_state_dir}'" EXIT INT TERM
     local action_cmd toggle_cmd
     action_cmd="$(shell_quote "${BASH_SOURCE[0]}") --action"
     toggle_cmd="$(shell_quote "${BASH_SOURCE[0]}") --toggle-view $(shell_quote "${_view_state}") $(shell_quote "${has_border_styling}")"
@@ -245,16 +265,35 @@ function select_pane() {
     )
 
     local initial_list
-    initial_list="$(_fzj_list)"
+    initial_list="$(_fzj_list "${cur_fields#*$'\t'}")"
     if [[ "${initial_view}" = 'attention' && -z "${initial_list}" ]]; then
         tmux display-message 'No agents need attention'
         return 0
     fi
 
-    pane=$(
-        printf '%s\n' "${initial_list}" |
-        SHELL=/bin/sh fzf "${fzf_args[@]}"
-    )
+    local popup_w popup_h
+    local used_popup=false
+    if [[ "$(get_tmux_option '@fzf_pane_switch_native-popup' 'off')" != 'on' ]] &&
+        parse_popup_spec "${3}"; then
+        # Drive the popup ourselves. `fzf --tmux` costs ~100ms more: an outer fzf
+        # plus a wrapper script before the inner fzf even starts.
+        popup_w="${_fzj_popup_w}" popup_h="${_fzj_popup_h}"
+        printf '%s\n' "${initial_list}" > "${_state_dir}/in"
+        write_popup_launcher "${_state_dir}" "${fzf_args[@]}"
+        tmux display-popup -B -E -x C -y C -w "${popup_w}" -h "${popup_h}" "bash '${_state_dir}/run.sh'" 2>/dev/null || true
+        # The launcher drops a marker when it starts. No marker means the popup
+        # never opened (e.g. no attached client), so use `fzf --tmux` below.
+        if [[ -e "${_state_dir}/ran" ]]; then
+            used_popup=true
+            pane="$(<"${_state_dir}/out")"
+        fi
+    fi
+    if [[ "${used_popup}" = false ]]; then
+        pane=$(
+            printf '%s\n' "${initial_list}" |
+            SHELL=/bin/sh fzf --tmux "${3}" "${fzf_args[@]}"
+        )
+    fi
 
     target="${pane%% *}"
 
@@ -271,10 +310,48 @@ function select_pane() {
             ;;
         *)
             # Empty or unrecognized target (e.g. fzf was cancelled with Esc):
-            # the picker runs in a popup via `fzf --tmux`, so the client never
+            # the picker runs in a popup (display-popup or `fzf --tmux`), so the client never
             # left the current pane and there's nothing to switch back to.
             ;;
     esac
+}
+
+# Parse an fzf --tmux style position spec. Only the plain centered form
+# (`center[,WIDTH[,HEIGHT]]`, sizes as N or N%) is handled here; anything else
+# (other positions, border-native, ...) returns 1 so the caller falls back to
+# `fzf --tmux`. Sets _fzj_popup_w and _fzj_popup_h.
+function parse_popup_spec() {
+    local pos w h extra
+    IFS=',' read -r pos w h extra <<< "${1}"
+    [[ -z "${extra}" && ( -z "${pos}" || "${pos}" = 'center' ) ]] || return 1
+    w="${w:-50%}"
+    h="${h:-50%}"
+    [[ "${w}" =~ ^[0-9]+%?$ && "${h}" =~ ^[0-9]+%?$ ]] || return 1
+    _fzj_popup_w="${w}"
+    _fzj_popup_h="${h}"
+}
+
+# Write ${1}/run.sh, which the popup executes: it restores the environment and
+# exported functions fzf's reload() bindings need (the popup process inherits
+# tmux's environment, not ours), then runs fzf reading ${1}/in, writing ${1}/out.
+# Remaining arguments are the fzf arguments.
+function write_popup_launcher() {
+    local dir="${1}" var
+    shift
+    {
+        printf '#!/usr/bin/env bash\n'
+        printf ': > %q\n' "${dir}/ran"
+        printf 'export PATH=%q\n' "${PATH}"
+        for var in $(compgen -v _FZJ_) FZF_DEFAULT_OPTS FZF_DEFAULT_COMMAND; do
+            [[ -n "${!var+x}" ]] && printf 'export %s=%q\n' "${var}" "${!var}"
+        done
+        declare -f _fzj_list get_tmux_option
+        printf 'export -f _fzj_list get_tmux_option\n'
+        printf 'SHELL=/bin/sh fzf --border'
+        printf ' %q' "$@"
+        printf ' < %q > %q\n' "${dir}/in" "${dir}/out"
+    } > "${dir}/run.sh"
+    : > "${dir}/out"
 }
 
 function target_type() {

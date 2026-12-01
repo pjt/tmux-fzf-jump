@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Faster launch (~2x). The key binding resolves the attention icons, the session-exclude glob and the fzf version once at plugin load and passes them in the environment (`_FZJ_*`), and `select_pane.sh` merges its `display-message` calls, uses one `mktemp -d`, and avoids `dirname`/`awk` subshells.
+- A plain `center,W,H` window position now opens through `tmux display-popup` directly instead of `fzf --tmux`, saving ~100 ms. Falls back to `fzf --tmux` for other positions or when no client is attached; `@fzf_pane_switch_native-popup on` forces `fzf --tmux`.
+
 ## [2.11.1] - 2026-11-03
 
 ### Fixed

@@ -91,3 +91,32 @@ fzj_option_args() {
         "${fzj_opt_highlight_color}" \
         "${fzj_opt_activity_color}"
 }
+
+# Options select_pane.sh reads on every launch that rarely change: the five
+# attention icons, the session-exclude glob and recent-seconds. Emits NAME='value' lines for the
+# key binding to prefix to its command via env(1), so they are resolved once at
+# plugin load instead of ~a dozen tmux round trips each time the picker opens.
+# select_pane.sh falls back to a live lookup when these are unset.
+fzj_runtime_env_args() {
+    local entry name option default_value
+    for entry in \
+        "_FZJ_AI|@tmux_attention_icon_input|${default_attention_icon_input}" \
+        "_FZJ_AB|@tmux_attention_icon_blocked|${default_attention_icon_blocked}" \
+        "_FZJ_AR|@tmux_attention_icon_review|${default_attention_icon_review}" \
+        "_FZJ_AD|@tmux_attention_icon_done|${default_attention_icon_done}" \
+        "_FZJ_AW|@tmux_attention_icon_working|${default_attention_icon_working}" \
+        "_FZJ_EXCL|@fzf_pane_switch_exclude-sessions|" \
+        "_FZJ_RECENT|@fzf_pane_switch_recent-seconds|${default_recent_seconds}"; do
+        IFS='|' read -r name option default_value <<< "${entry}"
+        printf '%s=%s\n' "${name}" "$(shell_quote "$(get_tmux_option "${option}" "${default_value}")")"
+    done
+    # fzf's version, so each launch skips a `fzf --version` process spawn. Stale
+    # until the plugin reloads if fzf is upgraded; empty (live lookup) if fzf is
+    # not on tmux's PATH at load time.
+    local fzf_version=""
+    if command -v fzf >/dev/null 2>&1; then
+        fzf_version="$(fzf --version)"
+        fzf_version="${fzf_version%% *}"
+    fi
+    printf '_FZJ_FZF_VERSION=%s\n' "$(shell_quote "${fzf_version}")"
+}

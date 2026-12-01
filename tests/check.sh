@@ -112,7 +112,19 @@ if command -v tmux >/dev/null 2>&1; then
     }
     trap cleanup EXIT
 
-    printf '#!/usr/bin/env bash\nif [[ -n "${FZJ_TEST_CLIENT_WIDTH:-}" && "${1:-}" == "display-message" && "${*: -1}" == "#{client_width}" ]]; then\n    printf "%%s\\n" "${FZJ_TEST_CLIENT_WIDTH}"\n    exit 0\nfi\nexec %q -S %q "$@"\n' "${real_tmux}" "${socket_path}" > "${shim_dir}/tmux"
+    # Substitute a fake client width into display-message formats (the merged
+    # width + current-target query included); otherwise pass straight through.
+    real_tmux_q="$(printf '%q' "${real_tmux}")"
+    socket_path_q="$(printf '%q' "${socket_path}")"
+    cat > "${shim_dir}/tmux" <<SHIM
+#!/usr/bin/env bash
+if [[ -n "\${FZJ_TEST_CLIENT_WIDTH:-}" && "\${1:-}" == "display-message" && "\${*: -1}" == *'#{client_width}'* ]]; then
+    args=("\$@")
+    args[\${#args[@]}-1]="\${args[\${#args[@]}-1]//'#{client_width}'/\${FZJ_TEST_CLIENT_WIDTH}}"
+    exec ${real_tmux_q} -S ${socket_path_q} "\${args[@]}"
+fi
+exec ${real_tmux_q} -S ${socket_path_q} "\$@"
+SHIM
     printf '%s\n' \
         '#!/usr/bin/env bash' \
         'if [[ "${1:-}" == "--version" ]]; then printf "0.74.2\\n"; exit; fi' \
